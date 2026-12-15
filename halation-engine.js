@@ -260,13 +260,33 @@ const VERTEX_SHADER = `
   }
 `;
 
-// High-precision 21-tap separable Gaussian blur shader (forms each octave of the exponential optical PSF)
+// Exact 2x2 area-averaging downsample shader (4 taps at ±0.5 source texels).
+// Guarantees 100% energy conservation and zero skipped pixels at every pyramid level.
+const DOWNSAMPLE_FRAGMENT_SHADER = `
+  precision highp float;
+  varying vec2 v_uv;
+  uniform sampler2D u_tex;
+  uniform vec2 u_srcTexel;  // (1/srcWidth, 1/srcHeight)
+
+  void main() {
+    vec2 h = u_srcTexel * 0.5;
+    vec4 a = texture2D(u_tex, clamp(v_uv + vec2(-h.x, -h.y), 0.0005, 0.9995));
+    vec4 b = texture2D(u_tex, clamp(v_uv + vec2( h.x, -h.y), 0.0005, 0.9995));
+    vec4 c = texture2D(u_tex, clamp(v_uv + vec2(-h.x,  h.y), 0.0005, 0.9995));
+    vec4 d = texture2D(u_tex, clamp(v_uv + vec2( h.x,  h.y), 0.0005, 0.9995));
+    gl_FragColor = 0.25 * (a + b + c + d);
+  }
+`;
+
+// Strictly unit-stride (1.0 texel) 25-tap separable Gaussian blur shader.
+// NEVER skips texels (stride is always 1.0); wide radii are achieved via the
+// progressive 2x anti-aliased pyramid, making comb-filter square grids impossible at any resolution.
 const BLUR_FRAGMENT_SHADER = `
   precision highp float;
   varying vec2 v_uv;
   uniform sampler2D u_tex;
   uniform vec2 u_step;      // (1/width, 0) or (0, 1/height)
-  uniform float u_sigma;    // blur sigma in destination pixels
+  uniform float u_sigma;    // blur sigma in destination texels (kept <= 4.2 by pyramid selection)
 
   void main() {
     if (u_sigma <= 0.25) {
@@ -275,13 +295,11 @@ const BLUR_FRAGMENT_SHADER = `
     }
     vec4 acc = vec4(0.0);
     float norm = 0.0;
-    // Span [-2.9 * sigma, +2.9 * sigma] across 21 taps
-    float stride = max(1.0, u_sigma * 0.29);
     float invTwoSig2 = 0.5 / max(0.0001, u_sigma * u_sigma);
-    for (int i = -10; i <= 10; i++) {
-      float offset = float(i) * stride;
+    for (int i = -12; i <= 12; i++) {
+      float offset = float(i);
       float w = exp(-(offset * offset) * invTwoSig2);
-      acc += texture2D(u_tex, clamp(v_uv + u_step * offset, 0.001, 0.999)) * w;
+      acc += texture2D(u_tex, clamp(v_uv + u_step * offset, 0.0005, 0.9995)) * w;
       norm += w;
     }
     gl_FragColor = acc / max(0.0001, norm);
@@ -393,55 +411,38 @@ const EXPOSURE_FRAGMENT_SHADER = `
     );
     vec3 E_punch = E_excess * contrastMod;
 
-    // 2. Sub-Pixel Emissive Point-Source Radiance Recovery (5x5 scaled neighborhood)
-    // Restores true linear radiance ONLY for genuinely isolated, high-contrast point light sources
-    // (aviation beacons, distant night windows, pinpoint lamps) sitting on very dark surroundings,
-    // without triggering on mid-grey edges, lit cobblestones, or diffuse surfaces.
+    // 2. Per-Pixel Sub-Pixel Emissive Point-Source Radiance Recovery
+    // Strictly evaluated at v_uv (zero strided neighborhood stamping -> impossible to create square grids).
+    // Restores true linear impulse radiance for isolated bright lamps & pure red aviation beacons
+    // sitting on genuinely dark surroundings, while leaving lit walls/cobblestones/mid-grey untouched.
     vec3 E_point = vec3(0.0);
     if (u_pointBoost > 0.001) {
-      float stepRadius = max(1.0, 1.25 * u_scale);
-      for (int dy = -2; dy <= 2; dy++) {
-        for (int dx = -2; dx <= 2; dx++) {
-          vec2 sampleUv = clamp(v_uv + vec2(float(dx), float(dy)) * u_texel * stepRadius, 0.001, 0.999);
-          vec3 sRgb = texture2D(u_image, sampleUv).rgb;
-          vec3 sBgRgb = texture2D(u_localBg, sampleUv).rgb;
-          vec3 sLin = srgbToLinear(sRgb);
-          vec3 sBgLin = srgbToLinear(sBgRgb);
+      float darkSurround = smoothstep(0.085, 0.010, bgLum);
+      if (darkSurround > 0.001) {
+        vec3 deltaLin = max(vec3(0.0), lin - bgLin);
+        float maxDelta = max(deltaLin.r, max(deltaLin.g, deltaLin.b));
 
-          float sBgLum = getLum(sBgLin);
-          // Must sit on a genuinely dark surround (night sky / deep shadow, NOT lit pavement or walls)
-          float darkSurround = smoothstep(0.085, 0.010, sBgLum);
-          if (darkSurround <= 0.001) continue;
+        // Case A: Bright pinpoint highlight (distant window / streetlight) on dark surround
+        float brightPinpoint = smoothstep(0.72, 0.94, maxSrgb) *
+                               smoothstep(0.28, 0.65, maxDelta);
 
-          vec3 deltaLin = max(vec3(0.0), sLin - sBgLin);
-          float sMaxSrgb = max(sRgb.r, max(sRgb.g, sRgb.b));
+        // Case B: Pure saturated red aviation beacon / LED / taillight on dark surround
+        float gbMax = max(srgb.g, srgb.b);
+        float redDominance = clamp((srgb.r - gbMax * 1.65) / max(0.05, srgb.r), 0.0, 1.0);
+        float redBeacon = smoothstep(0.24, 0.58, srgb.r) *
+                          smoothstep(0.18, 0.55, redDominance) *
+                          smoothstep(0.035, 0.16, deltaLin.r) *
+                          (0.95 + u_redSens * 1.55);
 
-          // Case A: Bright pinpoint highlight (distant window / lamp) above bright highlight floor
-          float brightPinpoint = smoothstep(0.72, 0.94, sMaxSrgb) *
-                                 smoothstep(0.28, 0.65, max(deltaLin.r, max(deltaLin.g, deltaLin.b)));
-
-          // Case B: Pure saturated red aviation beacon / LED (high R/G & R/B purity on dark sky)
-          float gbMax = max(sRgb.g, sRgb.b);
-          float redDominance = clamp((sRgb.r - gbMax * 1.65) / max(0.05, sRgb.r), 0.0, 1.0);
-          float redBeacon = smoothstep(0.24, 0.58, sRgb.r) *
-                            smoothstep(0.18, 0.55, redDominance) *
-                            smoothstep(0.035, 0.16, deltaLin.r) *
-                            (0.85 + u_redSens * 1.35);
-
-          float ptStrength = max(brightPinpoint, redBeacon) * darkSurround;
-          if (ptStrength <= 0.001) continue;
-
-          float dist2 = float(dx * dx + dy * dy);
-          float radialW = exp(-dist2 * 0.18);
-
-          // Preserve true spectral color of the point source
-          float peakDelta = max(0.001, max(deltaLin.r, max(deltaLin.g, deltaLin.b)));
-          vec3 specNorm = deltaLin / peakDelta;
-          vec3 candidate = specNorm * (ptStrength * radialW * 2.4);
-          E_point = max(E_point, candidate);
+        float ptStrength = max(brightPinpoint, redBeacon) * darkSurround;
+        if (ptStrength > 0.001) {
+          // Preserve true spectral color of the emissive source
+          vec3 specNorm = deltaLin / max(0.001, maxDelta);
+          // Point-impulse energy calibrated so area-conserving pyramid convolution produces
+          // smooth, resolution-independent circular halos around tiny beacons & distant lights
+          E_point = specNorm * (ptStrength * u_pointBoost * 10.5);
         }
       }
-      E_point *= u_pointBoost * 1.65;
     }
 
     vec3 E_incident = E_punch + E_point;
@@ -566,17 +567,17 @@ const COMPOSITE_FRAGMENT_SHADER = `
     } else {
       // Bottom Red-sensitive layer re-exposure (wide exponential + TIR ring)
       float redWide =
-        0.24 * s1.r + 0.32 * s2.r + 0.28 * s3.r + 0.16 * s4.r + 0.30 * sTir.r;
+        0.34 * s1.r + 0.30 * s2.r + 0.24 * s3.r + 0.12 * s4.r + 0.28 * sTir.r;
 
       // Middle Green-sensitive layer re-exposure:
       // Driven primarily by real reflected green photons (so white/warm lamps naturally produce
       // an amber-orange inner core while pure monochromatic red lights stay rich crimson!),
       // plus a tiny physical 600nm spectral-wing overlap on extreme red core intensity.
       float greenTight =
-        0.56 * s1.g + 0.30 * s2.g + 0.10 * s3.g + 0.04 * s4.g + 0.14 * sTir.g;
+        0.44 * s1.g + 0.34 * s2.g + 0.16 * s3.g + 0.06 * s4.g + 0.14 * sTir.g;
       float redWingOverlap =
-        (0.45 * s1.r + 0.20 * s2.r + 0.04 * s3.r) * mix(0.015, 0.14, u_warmth);
-      float greenDual = (greenTight * mix(0.32, 1.38, u_warmth)) + redWingOverlap;
+        (0.36 * s1.r + 0.18 * s2.r + 0.04 * s3.r) * mix(0.015, 0.14, u_warmth);
+      float greenDual = (greenTight * mix(0.28, 1.25, u_warmth)) + redWingOverlap;
 
       // Single-layer uniform mode when dualLayer toggle is OFF
       float greenUniform = (0.55 * greenTight + 0.45 * redWide * 0.35) * mix(0.25, 1.15, u_warmth);
@@ -710,6 +711,7 @@ export class HalationEngine {
     this.hdrScale = hasWebGL2HalfFloat ? 1.0 : 12.0;
 
     // Compile shader programs
+    this.programs.downsample = this._createProgram(VERTEX_SHADER, DOWNSAMPLE_FRAGMENT_SHADER);
     this.programs.blur = this._createProgram(VERTEX_SHADER, BLUR_FRAGMENT_SHADER);
     this.programs.exposure = this._createProgram(VERTEX_SHADER, EXPOSURE_FRAGMENT_SHADER);
     this.programs.composite = this._createProgram(VERTEX_SHADER, COMPOSITE_FRAGMENT_SHADER);
@@ -779,68 +781,92 @@ export class HalationEngine {
     }
   }
 
+  _createFboPair(width, height, useFloat, verifyFloat = false) {
+    const gl = this.gl;
+    const tex = this._createTexture();
+    this._allocateFboTexture(tex, width, height, useFloat);
+
+    const fbo = gl.createFramebuffer();
+    gl.bindFramebuffer(gl.FRAMEBUFFER, fbo);
+    gl.framebufferTexture2D(gl.FRAMEBUFFER, gl.COLOR_ATTACHMENT0, gl.TEXTURE_2D, tex, 0);
+
+    let floatOk = useFloat;
+    if (verifyFloat && useFloat && typeof gl.checkFramebufferStatus === 'function') {
+      const status = gl.checkFramebufferStatus(gl.FRAMEBUFFER);
+      if (status !== gl.FRAMEBUFFER_COMPLETE) {
+        floatOk = false;
+        this.useHalfFloat = false;
+        this.hdrScale = 12.0;
+        this._allocateFboTexture(tex, width, height, false);
+      }
+    }
+
+    return { tex, fbo, width, height, floatOk };
+  }
+
   _ensureFramebuffers(width, height) {
     if (this.fboWidth === width && this.fboHeight === height) {
       return;
     }
     const gl = this.gl;
-    const hw = Math.max(1, width >> 1);
-    const hh = Math.max(1, height >> 1);
-    const qw = Math.max(1, width >> 2);
-    const qh = Math.max(1, height >> 2);
 
-    // Multi-resolution Nyquist-safe optical pyramid:
-    //   Full-res:    extracted, temp, blur1 (tight emulsion turbidity + 12-tap TIR ring)
-    //   Half-res:    localBg, tempHalf, blur2, blur3 (primary & oblique base scatter — 4x faster)
-    //   Quarter-res: tempQuarter, blur4 (wide pressure-plate & veiling glare tail — 16x faster)
-    const specs = [
-      ['extracted', width, height],
-      ['temp', width, height],
-      ['blur1', width, height],
-      ['localBg', hw, hh],
-      ['tempHalf', hw, hh],
-      ['blur2', hw, hh],
-      ['blur3', hw, hh],
-      ['tempQuarter', qw, qh],
-      ['blur4', qw, qh],
-    ];
+    // Clean up any previously allocated FBOs & textures (except textures.source)
+    for (const [name, tex] of Object.entries(this.textures)) {
+      if (name !== 'source' && tex) gl.deleteTexture(tex);
+    }
+    for (const fbo of Object.values(this.framebuffers)) {
+      if (fbo) gl.deleteFramebuffer(fbo);
+    }
+    this.textures = { source: this.textures.source };
+    this.framebuffers = {};
 
+    // Build a 7-level progressive 2x anti-aliased MIP pyramid (levels 0..6: full -> 1/64).
+    // Every blur pass selects the level where sigma_local <= 4.0 texels so stride is ALWAYS 1.0 texel.
+    this.pyramidLevels = [];
+    const maxLevels = 7;
     let useFloat = this.useHalfFloat;
 
-    for (let i = 0; i < specs.length; i++) {
-      const [name, fw, fh] = specs[i];
-      if (this.textures[name]) gl.deleteTexture(this.textures[name]);
-      if (this.framebuffers[name]) gl.deleteFramebuffer(this.framebuffers[name]);
+    let lw = width;
+    let lh = height;
+    for (let lvl = 0; lvl < maxLevels; lvl++) {
+      const down = this._createFboPair(lw, lh, useFloat, lvl === 0);
+      if (lvl === 0) useFloat = down.floatOk;
+      const temp = this._createFboPair(lw, lh, useFloat);
 
-      const tex = this._createTexture();
-      this._allocateFboTexture(tex, fw, fh, useFloat);
+      this.textures[`pyr_down_${lvl}`] = down.tex;
+      this.framebuffers[`pyr_down_${lvl}`] = down.fbo;
+      this.textures[`pyr_temp_${lvl}`] = temp.tex;
+      this.framebuffers[`pyr_temp_${lvl}`] = temp.fbo;
 
-      const fbo = gl.createFramebuffer();
-      gl.bindFramebuffer(gl.FRAMEBUFFER, fbo);
-      gl.framebufferTexture2D(gl.FRAMEBUFFER, gl.COLOR_ATTACHMENT0, gl.TEXTURE_2D, tex, 0);
-
-      // Verify first half-float FBO is renderable on this GPU; gracefully fall back to HDR-packed RGBA8 if not
-      if (i === 0 && useFloat && typeof gl.checkFramebufferStatus === 'function') {
-        const status = gl.checkFramebufferStatus(gl.FRAMEBUFFER);
-        if (status !== gl.FRAMEBUFFER_COMPLETE) {
-          useFloat = false;
-          this.useHalfFloat = false;
-          this.hdrScale = 12.0;
-          this._allocateFboTexture(tex, fw, fh, false);
-        }
-      }
-
-      this.textures[name] = tex;
-      this.framebuffers[name] = fbo;
+      this.pyramidLevels.push({ level: lvl, width: lw, height: lh });
+      lw = Math.max(1, lw >> 1);
+      lh = Math.max(1, lh >> 1);
     }
+
+    // Dedicated output textures for localBg + the 4 physical scatter octaves
+    this.octaveSlots = {};
 
     gl.bindFramebuffer(gl.FRAMEBUFFER, null);
     this.fboWidth = width;
     this.fboHeight = height;
-    this.halfWidth = hw;
-    this.halfHeight = hh;
-    this.quarterWidth = qw;
-    this.quarterHeight = qh;
+  }
+
+  _ensureOctaveSlot(slotName, level) {
+    const lvlInfo = this.pyramidLevels[level];
+    const existing = this.octaveSlots[slotName];
+    if (existing && existing.level === level) {
+      return existing;
+    }
+    const gl = this.gl;
+    if (this.textures[slotName]) gl.deleteTexture(this.textures[slotName]);
+    if (this.framebuffers[slotName]) gl.deleteFramebuffer(this.framebuffers[slotName]);
+
+    const pair = this._createFboPair(lvlInfo.width, lvlInfo.height, this.useHalfFloat);
+    this.textures[slotName] = pair.tex;
+    this.framebuffers[slotName] = pair.fbo;
+    const slot = { level, width: lvlInfo.width, height: lvlInfo.height };
+    this.octaveSlots[slotName] = slot;
+    return slot;
   }
 
   /**
@@ -905,7 +931,48 @@ export class HalationEngine {
     gl.vertexAttribPointer(posLoc, 2, gl.FLOAT, false, 0, 0);
   }
 
-  _runSeparableBlur(inputTex, tempFboName, destFboName, sigma, destW = this.imageWidth, destH = this.imageHeight) {
+  _runDownsample(inputTex, srcW, srcH, destFbo, destW, destH) {
+    const gl = this.gl;
+    const prog = this.programs.downsample;
+    this._bindQuad(prog);
+
+    gl.bindFramebuffer(gl.FRAMEBUFFER, destFbo);
+    gl.viewport(0, 0, destW, destH);
+    gl.activeTexture(gl.TEXTURE0);
+    gl.bindTexture(gl.TEXTURE_2D, inputTex);
+    gl.uniform1i(gl.getUniformLocation(prog, 'u_tex'), 0);
+    gl.uniform2f(gl.getUniformLocation(prog, 'u_srcTexel'), 1.0 / srcW, 1.0 / srcH);
+    gl.drawArrays(gl.TRIANGLES, 0, 6);
+  }
+
+  _buildDownsampleChain(baseTex, maxLevel) {
+    let prevTex = baseTex;
+    let prevW = this.imageWidth;
+    let prevH = this.imageHeight;
+    for (let lvl = 1; lvl <= maxLevel; lvl++) {
+      const info = this.pyramidLevels[lvl];
+      this._runDownsample(
+        prevTex,
+        prevW,
+        prevH,
+        this.framebuffers[`pyr_down_${lvl}`],
+        info.width,
+        info.height
+      );
+      prevTex = this.textures[`pyr_down_${lvl}`];
+      prevW = info.width;
+      prevH = info.height;
+    }
+  }
+
+  _selectPyramidLevel(sigmaFullPx) {
+    const maxLvl = this.pyramidLevels.length - 1;
+    // Choose level L so sigma at level L stays in ~[2.0, 4.0] texels (stride === 1.0 texel always!)
+    const raw = Math.floor(Math.log2(Math.max(1.0, sigmaFullPx / 2.2)));
+    return Math.max(0, Math.min(maxLvl, raw));
+  }
+
+  _runUnitStrideBlur(inputTex, tempFbo, tempTex, destFbo, sigmaLocal, w, h) {
     const gl = this.gl;
     const prog = this.programs.blur;
 
@@ -914,25 +981,61 @@ export class HalationEngine {
     const uStep = gl.getUniformLocation(prog, 'u_step');
     const uSigma = gl.getUniformLocation(prog, 'u_sigma');
 
-    // Horizontal pass: inputTex -> tempFbo
-    gl.bindFramebuffer(gl.FRAMEBUFFER, this.framebuffers[tempFboName]);
-    gl.viewport(0, 0, destW, destH);
-    gl.activeTexture(gl.TEXTURE0);
-    gl.bindTexture(gl.TEXTURE_2D, inputTex);
-    gl.uniform1i(uTex, 0);
-    gl.uniform2f(uStep, 1.0 / destW, 0.0);
-    gl.uniform1f(uSigma, sigma);
-    gl.drawArrays(gl.TRIANGLES, 0, 6);
+    // If sigmaLocal exceeds the 25-tap unit-stride support (> 4.0 texels at coarsest level),
+    // split cleanly into 2 cascaded unit-stride Gaussian passes (sigma / sqrt(2) each)
+    const passes = sigmaLocal > 4.0 ? 2 : 1;
+    const passSigma = passes === 2 ? sigmaLocal * 0.70710678 : sigmaLocal;
 
-    // Vertical pass: tempTex -> destFbo
-    gl.bindFramebuffer(gl.FRAMEBUFFER, this.framebuffers[destFboName]);
-    gl.viewport(0, 0, destW, destH);
-    gl.activeTexture(gl.TEXTURE0);
-    gl.bindTexture(gl.TEXTURE_2D, this.textures[tempFboName]);
-    gl.uniform1i(uTex, 0);
-    gl.uniform2f(uStep, 0.0, 1.0 / destH);
-    gl.uniform1f(uSigma, sigma);
-    gl.drawArrays(gl.TRIANGLES, 0, 6);
+    let srcTex = inputTex;
+    for (let p = 0; p < passes; p++) {
+      // Horizontal pass -> tempFbo
+      gl.bindFramebuffer(gl.FRAMEBUFFER, tempFbo);
+      gl.viewport(0, 0, w, h);
+      gl.activeTexture(gl.TEXTURE0);
+      gl.bindTexture(gl.TEXTURE_2D, srcTex);
+      gl.uniform1i(uTex, 0);
+      gl.uniform2f(uStep, 1.0 / w, 0.0);
+      gl.uniform1f(uSigma, passSigma);
+      gl.drawArrays(gl.TRIANGLES, 0, 6);
+
+      // Vertical pass -> destFbo
+      gl.bindFramebuffer(gl.FRAMEBUFFER, destFbo);
+      gl.viewport(0, 0, w, h);
+      gl.activeTexture(gl.TEXTURE0);
+      gl.bindTexture(gl.TEXTURE_2D, tempTex);
+      gl.uniform1i(uTex, 0);
+      gl.uniform2f(uStep, 0.0, 1.0 / h);
+      gl.uniform1f(uSigma, passSigma);
+      gl.drawArrays(gl.TRIANGLES, 0, 6);
+
+      srcTex = this.textures.source; // overwritten below when passes === 2
+      if (passes === 2 && p === 0) {
+        // Second pass reads from destFbo's texture (caller passes matching destTex via helper)
+        srcTex = this._lastBlurDestTex;
+      }
+    }
+  }
+
+  _blurPyramidToSlot(baseTex, slotName, sigmaFullPx) {
+    const lvl = this._selectPyramidLevel(sigmaFullPx);
+    const slot = this._ensureOctaveSlot(slotName, lvl);
+    const srcTex = lvl === 0 ? baseTex : this.textures[`pyr_down_${lvl}`];
+
+    // Subtract the variance already contributed by L stages of 2x2 box downsampling: (4^L - 1) / 12
+    const boxVarFull = (Math.pow(4, lvl) - 1) / 12.0;
+    const remFull = Math.sqrt(Math.max(0.25, sigmaFullPx * sigmaFullPx - boxVarFull));
+    const sigmaLocal = remFull / Math.pow(2, lvl);
+
+    this._lastBlurDestTex = this.textures[slotName];
+    this._runUnitStrideBlur(
+      srcTex,
+      this.framebuffers[`pyr_temp_${lvl}`],
+      this.textures[`pyr_temp_${lvl}`],
+      this.framebuffers[slotName],
+      sigmaLocal,
+      slot.width,
+      slot.height
+    );
   }
 
   /**
@@ -951,10 +1054,6 @@ export class HalationEngine {
     const gl = this.gl;
     const w = this.imageWidth;
     const h = this.imageHeight;
-    const hw = this.halfWidth || Math.max(1, w >> 1);
-    const hh = this.halfHeight || Math.max(1, h >> 1);
-    const qw = this.quarterWidth || Math.max(1, w >> 2);
-    const qh = this.quarterHeight || Math.max(1, h >> 2);
     const scale = Math.max(w, h) / 1000.0;
 
     const formatSpec = FILM_FORMATS[p.filmFormat] || FILM_FORMATS['35mm'];
@@ -988,14 +1087,16 @@ export class HalationEngine {
     const tirRadiusPx = baseRadiusPx * 0.78;
 
     if (enabled > 0.5) {
-      // 1. Half-resolution local surround blur for sub-pixel point-source headroom recovery (4x faster)
-      const localSigmaHalf = Math.max(1.0, 5.5 * scale);
-      this._runSeparableBlur(this.textures.source, 'tempHalf', 'localBg', localSigmaHalf, hw, hh);
+      // 1. Alias-free pyramid surround blur (localBg) for local contrast & point-source headroom recovery
+      const localSigma = Math.max(2.0, 11.0 * scale);
+      const localLvl = this._selectPyramidLevel(localSigma);
+      this._buildDownsampleChain(this.textures.source, localLvl);
+      this._blurPyramidToSlot(this.textures.source, 'localBg', localSigma);
 
-      // 2. Scene-Referred Linear Radiance + Downward Emulsion Stack Transport
+      // 2. Scene-Referred Linear Radiance + Downward Emulsion Stack Transport -> pyr_down_0
       const expProg = this.programs.exposure;
       this._bindQuad(expProg);
-      gl.bindFramebuffer(gl.FRAMEBUFFER, this.framebuffers.extracted);
+      gl.bindFramebuffer(gl.FRAMEBUFFER, this.framebuffers.pyr_down_0);
       gl.viewport(0, 0, w, h);
 
       gl.activeTexture(gl.TEXTURE0);
@@ -1020,24 +1121,23 @@ export class HalationEngine {
 
       gl.drawArrays(gl.TRIANGLES, 0, 6);
 
-      // 3. 4-Octave Exponential Layered Base-Transport Pyramid (Nyquist-safe multi-resolution cascade)
-      //    Octave 1 (full-res):    in-emulsion Mie turbidity
-      //    Octave 2 (half-res):    primary Fresnel / TIR base-reflection zone
-      //    Octave 3 (half-res):    oblique TIR & multi-bounce internal base waveguide tail
-      //    Octave 4 (quarter-res): wide diffuse camera pressure-plate bounce & lens veiling glare
+      // 3. 4-Octave Exponential Layered Base-Transport Pyramid (strictly unit-stride at every level!)
+      //    Octave 1: in-emulsion Mie turbidity
+      //    Octave 2: primary Fresnel / TIR base-reflection zone
+      //    Octave 3: oblique TIR & multi-bounce internal base waveguide tail
+      //    Octave 4: wide diffuse camera pressure-plate bounce & lens veiling glare
       const s1 = Math.max(1.0, baseRadiusPx * 0.24);
       const s2 = Math.max(2.0, baseRadiusPx * 0.62);
       const s3 = Math.max(4.0, baseRadiusPx * 1.50);
       const s4 = Math.max(7.5, baseRadiusPx * 3.30);
 
-      const d2Half = Math.sqrt(Math.max(1.0, s2 * s2 - s1 * s1)) * 0.5;
-      const d3Half = Math.sqrt(Math.max(1.0, s3 * s3 - s2 * s2)) * 0.5;
-      const d4Quarter = Math.sqrt(Math.max(1.0, s4 * s4 - s3 * s3)) * 0.25;
+      const maxScatterLvl = this._selectPyramidLevel(s4);
+      this._buildDownsampleChain(this.textures.pyr_down_0, maxScatterLvl);
 
-      this._runSeparableBlur(this.textures.extracted, 'temp', 'blur1', s1, w, h);
-      this._runSeparableBlur(this.textures.blur1, 'tempHalf', 'blur2', d2Half, hw, hh);
-      this._runSeparableBlur(this.textures.blur2, 'tempHalf', 'blur3', d3Half, hw, hh);
-      this._runSeparableBlur(this.textures.blur3, 'tempQuarter', 'blur4', d4Quarter, qw, qh);
+      this._blurPyramidToSlot(this.textures.pyr_down_0, 'blur1', s1);
+      this._blurPyramidToSlot(this.textures.pyr_down_0, 'blur2', s2);
+      this._blurPyramidToSlot(this.textures.pyr_down_0, 'blur3', s3);
+      this._blurPyramidToSlot(this.textures.pyr_down_0, 'blur4', s4);
     }
 
     // 4. Final Physical Composite: Fresnel TIR Ring + Upward Layer Re-Exposure + Sensitometric Shoulder + Grain

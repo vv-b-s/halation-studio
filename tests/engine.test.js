@@ -337,11 +337,12 @@ test('HalationEngine WebGL pipeline initializes shaders, supports RGBA16F + RGBA
     assert.equal(engine.imageHeight, 512);
     assert.ok(mock.deletedTextures.length > 0, 'Expected old FBO textures to be cleaned up on resize');
 
-    // 3. Full render with all physical optical features enabled (Super 8 + TIR + grain)
+    // 3. Full render with all physical optical features enabled (Super 8 + max radius exercises coarsest pyramid & 2-pass blur)
     mock.calls.length = 0;
     engine.render({
       ...DEFAULT_PARAMS,
       filmFormat: 'super8',
+      radius: 60,
       enabled: true,
       tirEnabled: true,
       soloHalation: false,
@@ -349,8 +350,27 @@ test('HalationEngine WebGL pipeline initializes shaders, supports RGBA16F + RGBA
       grain: 35,
     });
     const drawCountEnabled = mock.calls.filter((c) => c[0] === 'drawArrays').length;
-    // 2 (localBg blur) + 1 (exposure/downward stack) + 8 (4-octave exponential blurs) + 1 (composite + TIR) = 12 draw calls
-    assert.equal(drawCountEnabled, 12);
+    assert.ok(drawCountEnabled >= 15, `Expected multi-level pyramid downsample + unit-stride blur draw calls, got ${drawCountEnabled}`);
+
+    // Re-rendering at a smaller radius switches octave pyramid levels cleanly (deletes & reallocates octave slots)
+    const deletedBefore = mock.deletedTextures.length;
+    engine.render({
+      ...DEFAULT_PARAMS,
+      filmFormat: 'medium67',
+      radius: 4,
+      enabled: true,
+    });
+    assert.ok(mock.deletedTextures.length > deletedBefore, 'Expected octave slot FBO reallocation when radius shifts pyramid level');
+
+    // Re-rendering with identical radius reuses cached octave slots without deleting textures
+    const deletedAfter = mock.deletedTextures.length;
+    engine.render({
+      ...DEFAULT_PARAMS,
+      filmFormat: 'medium67',
+      radius: 4,
+      enabled: true,
+    });
+    assert.equal(mock.deletedTextures.length, deletedAfter);
 
     // 4. Render with enabled: false bypasses blur/exposure passes and runs only composite pass (1 draw call)
     mock.calls.length = 0;

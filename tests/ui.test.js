@@ -305,9 +305,9 @@ test('Halation Optical Studio — Full Project End-to-End Browser & Coverage Sui
       assert.ok(state.hudText.includes('667 × 1000'));
     });
 
-    await t.test('2. Physical Film Stack Optical Accuracy (Yellow Filter, Gauge Scaling, Identity, B&W) & Canvas2D Fallback', async () => {
+    await t.test('2. Physical Film Stack Optical Accuracy (Yellow Filter, Gauge Scaling, Anti-Grid High-Res, Identity, B&W) & Canvas2D Fallback', async () => {
       const opticalRes = await browser.evaluate(`
-        const { HalationEngine, DEFAULT_PARAMS } = await import('./halation-engine.js?v=2.0.0');
+        const { HalationEngine, DEFAULT_PARAMS } = await import('./halation-engine.js?v=2.0.1');
         const app = window.halationStudio;
 
         // Switch to Example 2: Streetlamp via button click
@@ -376,6 +376,35 @@ test('Halation Optical Studio — Full Project End-to-End Browser & Coverage Sui
         testEngine.render({ ...DEFAULT_PARAMS, strength: 0, bloomEnabled: false, grainEnabled: false });
         const identityGrey = samplePx(120, 118);
 
+        // 5. High-Resolution (2400x1600) Anti-Grid Regression Test:
+        //    A tiny 4x4 px pinpoint light must produce a smooth monotonic radial halo with ZERO comb-filter square grid!
+        const hiSrc = document.createElement('canvas');
+        hiSrc.width = 2400;
+        hiSrc.height = 1600;
+        const hctx = hiSrc.getContext('2d');
+        hctx.fillStyle = '#040507';
+        hctx.fillRect(0, 0, 2400, 1600);
+        hctx.fillStyle = '#ffffff';
+        hctx.fillRect(1198, 798, 4, 4);
+        const hiOut = document.createElement('canvas');
+        const hiEngine = new HalationEngine(hiOut);
+        hiEngine.setImage(hiSrc);
+        hiEngine.render({ ...DEFAULT_PARAMS, filmFormat: '35mm', enabled: true, strength: 160, radius: 24, tirEnabled: true });
+        const hiRead = document.createElement('canvas');
+        hiRead.width = 140;
+        hiRead.height = 1;
+        const hrctx = hiRead.getContext('2d');
+        hrctx.drawImage(hiOut, 1205, 800, 140, 1, 0, 0, 140, 1);
+        const hiRow = hrctx.getImageData(0, 0, 140, 1).data;
+        let hiMaxRipple = 0;
+        for (let i = 2; i < 138; i++) {
+          const lap = Math.abs(hiRow[(i - 1) * 4] - 2 * hiRow[i * 4] + hiRow[(i + 1) * 4]);
+          if (lap > hiMaxRipple) hiMaxRipple = lap;
+        }
+        const hiNearR = hiRow[0];
+        const hiNearG = hiRow[1];
+        hiEngine.destroy();
+
         // Also test Canvas2D fallback path in real browser (color + monochrome + solo + bypass)
         const fbCanvas = document.createElement('canvas');
         const origGetCtx = fbCanvas.getContext.bind(fbCanvas);
@@ -401,6 +430,9 @@ test('Halation Optical Studio — Full Project End-to-End Browser & Coverage Sui
           med67FarHalo,
           bwHalo,
           identityGrey,
+          hiMaxRipple,
+          hiNearR,
+          hiNearG,
         };
       `);
 
@@ -422,6 +454,9 @@ test('Halation Optical Studio — Full Project End-to-End Browser & Coverage Sui
       assert.ok(opticalRes.bwHalo[0] > opticalRes.cornerPx[0] + 20, 'Expected monochrome B&W halation glow');
       assert.equal(opticalRes.bwHalo[0], opticalRes.bwHalo[1]);
       assert.equal(opticalRes.bwHalo[1], opticalRes.bwHalo[2]);
+      // High-res pinpoint anti-grid guarantee: zero comb-filter spikes + warm amber-red core (R > G)
+      assert.ok(opticalRes.hiMaxRipple <= 3, `Expected smooth grid-free high-res halo (ripple <= 3), got ${opticalRes.hiMaxRipple}`);
+      assert.ok(opticalRes.hiNearR > opticalRes.hiNearG, `Expected warm amber-crimson pinpoint core (R > G), got R=${opticalRes.hiNearR}, G=${opticalRes.hiNearG}`);
     });
 
     await t.test('3. All 10 Sliders, 4 Film Formats, 10 Slide Toggles, 6 Presets & Reset All Button', async () => {

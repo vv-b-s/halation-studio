@@ -1,15 +1,15 @@
-import { HalationEngine, DEFAULT_PARAMS, PRESETS, FILM_FORMATS } from './halation-engine.js?v=2.0.0';
+import { HalationEngine, DEFAULT_PARAMS, PRESETS, FILM_FORMATS } from './halation-engine.js?v=2.0.1';
 import {
   extractImageMetadata,
   processExportBlobMetadata,
   getExactExportFilename,
-} from './metadata-utils.js?v=2.0.0';
+} from './metadata-utils.js?v=2.0.1';
 import {
   saveUploadedImageToCache,
   loadUploadedImageFromCache,
   saveStudioStateToCache,
   loadStudioStateFromCache,
-} from './session-cache.js?v=2.0.0';
+} from './session-cache.js?v=2.0.1';
 
 const BUILTIN_SAMPLES = {
   example1: {
@@ -766,7 +766,7 @@ export class HalationStudioApp {
         location.hostname === '127.0.0.1')
     ) {
       this.swRegistrationPromise = navigator.serviceWorker
-        .register('./sw.js?v=2.0.0', { scope: './' })
+        .register('./sw.js?v=2.0.1', { scope: './' })
         .then((reg) => {
           if (reg && typeof reg.update === 'function') {
             reg.update().catch(() => {});
