@@ -256,6 +256,8 @@ test('Halation Optical Studio — Full Project End-to-End Browser & Coverage Sui
   const browser = await launchHeadlessBrowser(baseUrl);
 
   try {
+    // Wait briefly for initial navigation to settle before evaluating on the loaded page
+    await new Promise((r) => setTimeout(r, 400));
     await browser.evaluate(`
       while (!window.halationStudio || !window.halationStudio.readyPromise) {
         await new Promise(r => setTimeout(r, 50));
@@ -267,13 +269,17 @@ test('Halation Optical Studio — Full Project End-to-End Browser & Coverage Sui
       const state = await browser.evaluate(`
         const sliders = document.querySelectorAll('.range-slider[data-param]');
         const toggles = document.querySelectorAll('.switch-input[data-toggle]');
+        const gauges = document.querySelectorAll('.gauge-option[data-film-format]');
         const presets = document.querySelectorAll('.preset-card[data-preset]');
         return {
           title: document.querySelector('.brand-titles h1')?.textContent?.trim(),
           sliderCount: sliders.length,
           toggleCount: toggles.length,
+          gaugeCount: gauges.length,
           presetCount: presets.length,
           hasStripToggle: Boolean(document.getElementById('toggle-stripMetadata')),
+          hasTirToggle: Boolean(document.getElementById('toggle-tirEnabled')),
+          hasMonoToggle: Boolean(document.getElementById('toggle-monochrome')),
           stripChecked: document.getElementById('toggle-stripMetadata')?.checked,
           metadataBadgeText: document.getElementById('metadata-status-badge')?.textContent?.trim(),
           exportFilenamePreview: document.getElementById('export-filename-preview')?.textContent?.trim(),
@@ -285,9 +291,12 @@ test('Halation Optical Studio — Full Project End-to-End Browser & Coverage Sui
 
       assert.equal(state.title, 'Halation Optical Studio');
       assert.equal(state.sliderCount, 10, 'Expected all 10 optical range sliders');
-      assert.equal(state.toggleCount, 8, 'Expected all 8 slide toggles including stripMetadata');
-      assert.equal(state.presetCount, 5, 'Expected all 5 film stock preset cards');
+      assert.equal(state.toggleCount, 10, 'Expected all 10 physical stack slide toggles');
+      assert.equal(state.gaugeCount, 4, 'Expected all 4 physical film format gauge buttons');
+      assert.equal(state.presetCount, 6, 'Expected all 6 physical film stock preset cards');
       assert.equal(state.hasStripToggle, true);
+      assert.equal(state.hasTirToggle, true);
+      assert.equal(state.hasMonoToggle, true);
       assert.equal(state.stripChecked, false);
       assert.ok(state.metadataBadgeText.includes('Metadata Preserved'));
       assert.equal(state.exportFilenamePreview, 'example1-input.png');
@@ -296,9 +305,9 @@ test('Halation Optical Studio — Full Project End-to-End Browser & Coverage Sui
       assert.ok(state.hudText.includes('667 × 1000'));
     });
 
-    await t.test('2. Optical Engine Accuracy, Built-in Reference Scenes & Canvas2D Fallback', async () => {
+    await t.test('2. Physical Film Stack Optical Accuracy (Yellow Filter, Gauge Scaling, Identity, B&W) & Canvas2D Fallback', async () => {
       const opticalRes = await browser.evaluate(`
-        const { HalationEngine, DEFAULT_PARAMS } = await import('./halation-engine.js');
+        const { HalationEngine, DEFAULT_PARAMS } = await import('./halation-engine.js?v=2.0.0');
         const app = window.halationStudio;
 
         // Switch to Example 2: Streetlamp via button click
@@ -315,39 +324,66 @@ test('Halation Optical Studio — Full Project End-to-End Browser & Coverage Sui
         document.getElementById('sample-btn-1').click();
         await new Promise(r => setTimeout(r, 250));
 
-        // Verify optical halation scatter on a synthetic high-contrast point light canvas
+        // Synthetic spectral physics scene: White, Pure Red, Pure Blue point sources + neutral mid-grey bar
         const srcCanvas = document.createElement('canvas');
-        srcCanvas.width = 64;
-        srcCanvas.height = 64;
+        srcCanvas.width = 240;
+        srcCanvas.height = 140;
         const sctx = srcCanvas.getContext('2d');
         sctx.fillStyle = '#050608';
-        sctx.fillRect(0, 0, 64, 64);
-        sctx.fillStyle = '#ffffff';
-        sctx.fillRect(28, 28, 8, 8);
+        sctx.fillRect(0, 0, 240, 140);
+        sctx.fillStyle = '#888888';
+        sctx.fillRect(20, 105, 200, 25);
+        // White light at (45, 50), Pure Red at (120, 50), Pure Blue at (195, 50)
+        for (const [x, col] of [[45, '#ffffff'], [120, '#ff1212'], [195, '#1212ff']]) {
+          sctx.fillStyle = col;
+          sctx.beginPath();
+          sctx.arc(x, 50, 8, 0, Math.PI * 2);
+          sctx.fill();
+        }
 
         const outCanvas = document.createElement('canvas');
         const testEngine = new HalationEngine(outCanvas);
         testEngine.setImage(srcCanvas);
-        testEngine.render({ ...DEFAULT_PARAMS, enabled: true, strength: 160, radius: 24 });
 
-        // Read rendered pixels via an offscreen 2D canvas drawImage
         const readCanvas = document.createElement('canvas');
-        readCanvas.width = 64;
-        readCanvas.height = 64;
+        readCanvas.width = 240;
+        readCanvas.height = 140;
         const rctx = readCanvas.getContext('2d');
-        rctx.drawImage(outCanvas, 0, 0);
-        // Sample 4 pixels outside the white square (x=24, y=32) where red-orange halation scatter lands
-        const haloPx = rctx.getImageData(24, 32, 1, 1).data;
-        // Sample far corner (x=2, y=2) which should remain dark
-        const cornerPx = rctx.getImageData(2, 2, 1, 1).data;
+        const samplePx = (x, y) => {
+          rctx.drawImage(outCanvas, 0, 0);
+          return Array.from(rctx.getImageData(x, y, 1, 1).data).slice(0, 3);
+        };
 
-        // Also test Canvas2D fallback path in real browser
+        // 1. Standard 35mm CineStill 800T physical render
+        testEngine.render({ ...DEFAULT_PARAMS, filmFormat: '35mm', enabled: true, strength: 145, radius: 22 });
+        const whiteHalo = samplePx(45 + 12, 50);
+        const redHalo = samplePx(120 + 12, 50);
+        const blueHalo = samplePx(195 + 12, 50);
+        const greyPx = samplePx(120, 118);
+        const cornerPx = samplePx(4, 4);
+
+        // 2. Film Gauge Physics: Super 8 (5.79 mm) produces wider far-field halo than Medium Format 6x7 (69.5 mm)
+        testEngine.render({ ...DEFAULT_PARAMS, filmFormat: 'super8', enabled: true, strength: 145, radius: 18 });
+        const super8FarHalo = samplePx(45 + 22, 50);
+        testEngine.render({ ...DEFAULT_PARAMS, filmFormat: 'medium67', enabled: true, strength: 145, radius: 18 });
+        const med67FarHalo = samplePx(45 + 22, 50);
+
+        // 3. Panchromatic B&W Emulsion (Double-X 5222): produces neutral monochrome halation (R == G == B)
+        testEngine.render({ ...DEFAULT_PARAMS, monochrome: true, dualLayerEnabled: false, enabled: true, strength: 140, radius: 20 });
+        const bwHalo = samplePx(45 + 12, 50);
+
+        // 4. Reversible Shoulder Identity: strength = 0 & bloom = off preserves mid-grey bit-accurately
+        testEngine.render({ ...DEFAULT_PARAMS, strength: 0, bloomEnabled: false, grainEnabled: false });
+        const identityGrey = samplePx(120, 118);
+
+        // Also test Canvas2D fallback path in real browser (color + monochrome + solo + bypass)
         const fbCanvas = document.createElement('canvas');
         const origGetCtx = fbCanvas.getContext.bind(fbCanvas);
         fbCanvas.getContext = (type, opts) => (type === '2d' ? origGetCtx('2d', opts) : null);
         const fbEngine = new HalationEngine(fbCanvas);
         fbEngine.setImage(srcCanvas);
-        fbEngine.render({ ...DEFAULT_PARAMS, enabled: true, soloHalation: false });
+        fbEngine.render({ ...DEFAULT_PARAMS, enabled: true, soloHalation: false, monochrome: false });
+        fbEngine.render({ ...DEFAULT_PARAMS, enabled: true, soloHalation: false, monochrome: true });
         fbEngine.render({ ...DEFAULT_PARAMS, enabled: true, soloHalation: true });
         fbEngine.render({ ...DEFAULT_PARAMS, enabled: false, soloHalation: false });
         testEngine.destroy();
@@ -356,21 +392,39 @@ test('Halation Optical Studio — Full Project End-to-End Browser & Coverage Sui
           ex2SampleKey,
           ex2Filename,
           refBadgeText,
-          haloR: haloPx[0],
-          haloG: haloPx[1],
-          haloB: haloPx[2],
-          cornerR: cornerPx[0],
+          whiteHalo,
+          redHalo,
+          blueHalo,
+          greyPx,
+          cornerPx,
+          super8FarHalo,
+          med67FarHalo,
+          bwHalo,
+          identityGrey,
         };
       `);
 
       assert.equal(opticalRes.ex2SampleKey, 'example2');
       assert.equal(opticalRes.ex2Filename, 'example2-input.png');
       assert.equal(opticalRes.refBadgeText, 'Expected Target');
-      assert.ok(opticalRes.haloR > opticalRes.cornerR + 15, 'Expected red halation scatter around bright light source');
-      assert.ok(opticalRes.haloR > opticalRes.haloB, 'Expected halation scatter to be warm red-orange (R > B)');
+      // White light produces warm red-amber halation scatter
+      assert.ok(opticalRes.whiteHalo[0] > opticalRes.cornerPx[0] + 40, 'Expected vivid red halation around white light');
+      assert.ok(opticalRes.whiteHalo[0] > opticalRes.whiteHalo[1] && opticalRes.whiteHalo[1] > opticalRes.whiteHalo[2], 'Expected warm amber-to-crimson gradient (R > G > B)');
+      // Carey Lea Yellow Filter physics: pure red transmits strongly to base while pure blue is blocked
+      assert.ok(opticalRes.redHalo[0] > opticalRes.blueHalo[0] * 3, 'Expected Carey Lea yellow filter to block blue light while transmitting red');
+      // Neutral diffuse mid-grey bar stays neutral without unwanted orange cast
+      assert.ok(Math.abs(opticalRes.greyPx[0] - opticalRes.greyPx[2]) <= 4, 'Expected diffuse mid-grey surface to remain neutral');
+      // Exact identity at 0 halation
+      assert.deepEqual(opticalRes.identityGrey, [136, 136, 136], 'Expected reversible sensitometric shoulder identity at 0 halation');
+      // Film gauge physics: Super 8 scatters wider than Medium Format 6x7
+      assert.ok(opticalRes.super8FarHalo[0] > opticalRes.med67FarHalo[0] + 15, 'Expected Super 8 gate to produce wider relative halation than Medium Format 6x7');
+      // Panchromatic B&W produces neutral monochrome halation
+      assert.ok(opticalRes.bwHalo[0] > opticalRes.cornerPx[0] + 20, 'Expected monochrome B&W halation glow');
+      assert.equal(opticalRes.bwHalo[0], opticalRes.bwHalo[1]);
+      assert.equal(opticalRes.bwHalo[1], opticalRes.bwHalo[2]);
     });
 
-    await t.test('3. All 10 Sliders, All 8 Slide Toggles, All 5 Presets & Reset All Button', async () => {
+    await t.test('3. All 10 Sliders, 4 Film Formats, 10 Slide Toggles, 6 Presets & Reset All Button', async () => {
       const controlsRes = await browser.evaluate(`
         const app = window.halationStudio;
 
@@ -384,6 +438,14 @@ test('Halation Optical Studio — Full Project End-to-End Browser & Coverage Sui
           slider.dispatchEvent(new Event('input', { bubbles: true }));
           slider.dispatchEvent(new MouseEvent('dblclick', { bubbles: true }));
           sliderParamsTested.push(param);
+        }
+
+        // Exercise all 4 physical film format gauge buttons
+        const gaugeButtons = Array.from(document.querySelectorAll('.gauge-option[data-film-format]'));
+        const gaugesClicked = [];
+        for (const btn of gaugeButtons) {
+          btn.click();
+          gaugesClicked.push(app.params.filmFormat);
         }
 
         // Exercise every single slide toggle
@@ -407,7 +469,7 @@ test('Halation Optical Studio — Full Project End-to-End Browser & Coverage Sui
         soloToggle.checked = false;
         soloToggle.dispatchEvent(new Event('change', { bubbles: true }));
 
-        // Exercise all 5 preset cards
+        // Exercise all 6 preset cards
         const presetCards = Array.from(document.querySelectorAll('.preset-card[data-preset]'));
         const presetsClicked = [];
         for (const card of presetCards) {
@@ -421,6 +483,7 @@ test('Halation Optical Studio — Full Project End-to-End Browser & Coverage Sui
 
         return {
           sliderParamsTested,
+          gaugesClicked,
           toggleKeysTested,
           soloBadgeText,
           presetsClicked,
@@ -429,7 +492,8 @@ test('Halation Optical Studio — Full Project End-to-End Browser & Coverage Sui
       `);
 
       assert.equal(controlsRes.sliderParamsTested.length, 10);
-      assert.equal(controlsRes.toggleKeysTested.length, 8);
+      assert.deepEqual(controlsRes.gaugesClicked, ['super8', '16mm', '35mm', 'medium67']);
+      assert.equal(controlsRes.toggleKeysTested.length, 10);
       assert.equal(controlsRes.soloBadgeText, 'Solo Halation Map');
       assert.deepEqual(controlsRes.presetsClicked, [
         'reference800T',
@@ -437,6 +501,7 @@ test('Halation Optical Studio — Full Project End-to-End Browser & Coverage Sui
         'neonPointLights',
         'subtleDaylight',
         'proMistAmber',
+        'doubleX5222',
       ]);
       assert.equal(controlsRes.activeAfterResetAll, 'reference800T');
     });

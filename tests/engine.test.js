@@ -1,15 +1,17 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { HalationEngine, DEFAULT_PARAMS, PRESETS } from '../halation-engine.js';
+import { HalationEngine, DEFAULT_PARAMS, PRESETS, FILM_FORMATS } from '../halation-engine.js';
 
 /**
- * Creates a mock HTMLCanvasElement & WebGLRenderingContext / CanvasRenderingContext2D
+ * Creates a mock HTMLCanvasElement & WebGL2/WebGLRenderingContext / CanvasRenderingContext2D
  * so HalationEngine can be unit-tested directly in Node.js as well as in headless Chromium.
  */
 function createMockWebGLCanvas({
   failWebGL = false,
   failShaderCompile = false,
   failProgramLink = false,
+  supportHalfFloat = false,
+  fboComplete = true,
   maxTexSize = 4096,
 } = {}) {
   const calls = [];
@@ -35,8 +37,12 @@ function createMockWebGLCanvas({
     CLAMP_TO_EDGE: 0x812f,
     LINEAR: 0x2601,
     RGBA: 0x1908,
+    RGBA16F: supportHalfFloat ? 0x881a : undefined,
+    HALF_FLOAT: supportHalfFloat ? 0x140b : undefined,
     UNSIGNED_BYTE: 0x1401,
     FRAMEBUFFER: 0x8d40,
+    FRAMEBUFFER_COMPLETE: 0x8cd5,
+    FRAMEBUFFER_INCOMPLETE_ATTACHMENT: 0x8cd6,
     COLOR_ATTACHMENT0: 0x8ce0,
     UNPACK_FLIP_Y_WEBGL: 0x9240,
     FLOAT: 0x1406,
@@ -44,6 +50,7 @@ function createMockWebGLCanvas({
     TEXTURE1: 0x84c1,
     TEXTURE2: 0x84c2,
     TEXTURE3: 0x84c3,
+    TEXTURE4: 0x84c4,
     TRIANGLES: 0x0004,
 
     getParameter(p) {
@@ -101,6 +108,9 @@ function createMockWebGLCanvas({
     },
     bindFramebuffer() {},
     framebufferTexture2D() {},
+    checkFramebufferStatus() {
+      return fboComplete ? this.FRAMEBUFFER_COMPLETE : this.FRAMEBUFFER_INCOMPLETE_ATTACHMENT;
+    },
     pixelStorei() {},
     useProgram() {},
     getAttribLocation() {
@@ -126,6 +136,9 @@ function createMockWebGLCanvas({
       calls.push(['drawArrays', mode, first, count]);
     },
     getExtension(name) {
+      if (name === 'EXT_color_buffer_float' || name === 'EXT_color_buffer_half_float') {
+        return supportHalfFloat ? {} : null;
+      }
       if (name === 'WEBGL_lose_context') {
         return {
           loseContext() {
@@ -219,10 +232,17 @@ function withDocumentCanvasMock(fn, canvasFactory = () => createMockWebGLCanvas(
     });
 }
 
-test('DEFAULT_PARAMS and all 5 PRESETS contain valid optical parameter ranges', () => {
+test('FILM_FORMATS, DEFAULT_PARAMS, and all 6 PRESETS contain valid physical film stack ranges', () => {
+  assert.deepEqual(Object.keys(FILM_FORMATS), ['super8', '16mm', '35mm', 'medium67']);
+  assert.ok(FILM_FORMATS.super8.radiusScale > FILM_FORMATS['16mm'].radiusScale);
+  assert.ok(FILM_FORMATS['16mm'].radiusScale > FILM_FORMATS['35mm'].radiusScale);
+  assert.ok(FILM_FORMATS['35mm'].radiusScale > FILM_FORMATS.medium67.radiusScale);
+
   const requiredKeys = [
     'enabled',
     'soloHalation',
+    'filmFormat',
+    'monochrome',
     'strength',
     'radius',
     'threshold',
@@ -235,6 +255,7 @@ test('DEFAULT_PARAMS and all 5 PRESETS contain valid optical parameter ranges', 
     'grain',
     'pointBoostEnabled',
     'dualLayerEnabled',
+    'tirEnabled',
     'edgeGateEnabled',
     'bloomEnabled',
     'grainEnabled',
@@ -244,6 +265,8 @@ test('DEFAULT_PARAMS and all 5 PRESETS contain valid optical parameter ranges', 
     assert.ok(key in DEFAULT_PARAMS, `DEFAULT_PARAMS missing ${key}`);
   }
   assert.equal(DEFAULT_PARAMS.stripMetadata, false);
+  assert.equal(DEFAULT_PARAMS.filmFormat, '35mm');
+  assert.equal(DEFAULT_PARAMS.tirEnabled, true);
 
   const presetKeys = Object.keys(PRESETS);
   assert.deepEqual(presetKeys, [
@@ -252,6 +275,7 @@ test('DEFAULT_PARAMS and all 5 PRESETS contain valid optical parameter ranges', 
     'neonPointLights',
     'subtleDaylight',
     'proMistAmber',
+    'doubleX5222',
   ]);
 
   for (const [name, preset] of Object.entries(PRESETS)) {
@@ -259,14 +283,33 @@ test('DEFAULT_PARAMS and all 5 PRESETS contain valid optical parameter ranges', 
     for (const key of requiredKeys) {
       assert.ok(key in preset.params, `Preset ${name} missing param ${key}`);
     }
+    assert.ok(preset.params.filmFormat in FILM_FORMATS, `Preset ${name} invalid filmFormat`);
     assert.ok(preset.params.strength >= 0 && preset.params.strength <= 200);
     assert.ok(preset.params.radius >= 2 && preset.params.radius <= 60);
     assert.ok(preset.params.threshold >= 20 && preset.params.threshold <= 98);
   }
 });
 
-test('HalationEngine WebGL pipeline initializes shaders, manages FBOs, scales textures, and renders all passes', async () => {
+test('HalationEngine WebGL pipeline initializes shaders, supports RGBA16F + RGBA8 HDR fallback, manages FBOs, and renders all passes', async () => {
   await withDocumentCanvasMock(async () => {
+    // Part A: WebGL2 with RGBA16F linear float FBOs
+    const floatMock = createMockWebGLCanvas({ supportHalfFloat: true, fboComplete: true, maxTexSize: 1024 });
+    const floatEngine = new HalationEngine(floatMock.canvas);
+    assert.equal(floatEngine.useHalfFloat, true);
+    assert.equal(floatEngine.hdrScale, 1.0);
+    floatEngine.setImage({ naturalWidth: 320, naturalHeight: 240 });
+    assert.equal(floatEngine.useHalfFloat, true);
+    floatEngine.destroy();
+
+    // Part B: WebGL2 where RGBA16F FBO is incomplete -> graceful fallback to HDR-packed RGBA8
+    const incompleteFboMock = createMockWebGLCanvas({ supportHalfFloat: true, fboComplete: false });
+    const fallbackHdrEngine = new HalationEngine(incompleteFboMock.canvas);
+    fallbackHdrEngine.setImage({ naturalWidth: 200, naturalHeight: 200 });
+    assert.equal(fallbackHdrEngine.useHalfFloat, false);
+    assert.equal(fallbackHdrEngine.hdrScale, 12.0);
+    fallbackHdrEngine.destroy();
+
+    // Part C: Standard WebGL pipeline tests
     const mock = createMockWebGLCanvas({ maxTexSize: 1024 });
     const engine = new HalationEngine(mock.canvas);
     assert.equal(engine.useFallback, false);
@@ -294,27 +337,32 @@ test('HalationEngine WebGL pipeline initializes shaders, manages FBOs, scales te
     assert.equal(engine.imageHeight, 512);
     assert.ok(mock.deletedTextures.length > 0, 'Expected old FBO textures to be cleaned up on resize');
 
-    // 3. Full render with all optical features enabled
+    // 3. Full render with all physical optical features enabled (Super 8 + TIR + grain)
     mock.calls.length = 0;
     engine.render({
       ...DEFAULT_PARAMS,
+      filmFormat: 'super8',
       enabled: true,
+      tirEnabled: true,
       soloHalation: false,
       grainEnabled: true,
       grain: 35,
     });
     const drawCountEnabled = mock.calls.filter((c) => c[0] === 'drawArrays').length;
-    // 2 (localBg blur) + 1 (extract) + 6 (3-octave separable blurs) + 1 (composite) = 10 draw calls
-    assert.equal(drawCountEnabled, 10);
+    // 2 (localBg blur) + 1 (exposure/downward stack) + 8 (4-octave exponential blurs) + 1 (composite + TIR) = 12 draw calls
+    assert.equal(drawCountEnabled, 12);
 
-    // 4. Render with enabled: false bypasses blur/extract passes and runs only composite pass (1 draw call)
+    // 4. Render with enabled: false bypasses blur/exposure passes and runs only composite pass (1 draw call)
     mock.calls.length = 0;
     engine.render({
       ...DEFAULT_PARAMS,
+      filmFormat: 'invalid_format',
       enabled: false,
       pointBoostEnabled: false,
       edgeGateEnabled: false,
       dualLayerEnabled: false,
+      tirEnabled: false,
+      monochrome: true,
       bloomEnabled: false,
       grainEnabled: false,
       soloHalation: true,
@@ -350,9 +398,14 @@ test('HalationEngine automatically falls back to Canvas2D when WebGL or shader c
     assert.equal(engine2D.imageWidth, 32);
     assert.equal(engine2D.imageHeight, 32);
 
-    // Render normal 2D fallback (draws original + 2 blurred screen passes = 3 drawImage calls)
+    // Render normal color negative 2D fallback (draws original + 2 blurred screen passes = 3 drawImage calls)
     noGlMock.calls.length = 0;
-    engine2D.render({ ...DEFAULT_PARAMS, enabled: true, soloHalation: false });
+    engine2D.render({ ...DEFAULT_PARAMS, enabled: true, soloHalation: false, monochrome: false });
+    assert.equal(noGlMock.calls.filter((c) => c[0] === 'drawImage').length, 3);
+
+    // Render panchromatic B&W monochrome 2D fallback
+    noGlMock.calls.length = 0;
+    engine2D.render({ ...DEFAULT_PARAMS, enabled: true, soloHalation: false, monochrome: true, filmFormat: 'unknown' });
     assert.equal(noGlMock.calls.filter((c) => c[0] === 'drawImage').length, 3);
 
     // Render soloHalation in 2D fallback (fills black + 2 blurred screen passes = 2 drawImage calls)

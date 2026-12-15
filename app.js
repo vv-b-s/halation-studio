@@ -1,15 +1,15 @@
-import { HalationEngine, DEFAULT_PARAMS, PRESETS } from './halation-engine.js?v=1.7.0';
+import { HalationEngine, DEFAULT_PARAMS, PRESETS, FILM_FORMATS } from './halation-engine.js?v=2.0.0';
 import {
   extractImageMetadata,
   processExportBlobMetadata,
   getExactExportFilename,
-} from './metadata-utils.js?v=1.7.0';
+} from './metadata-utils.js?v=2.0.0';
 import {
   saveUploadedImageToCache,
   loadUploadedImageFromCache,
   saveStudioStateToCache,
   loadStudioStateFromCache,
-} from './session-cache.js?v=1.7.0';
+} from './session-cache.js?v=2.0.0';
 
 const BUILTIN_SAMPLES = {
   example1: {
@@ -253,9 +253,26 @@ export class HalationStudioApp {
       }
     });
 
+    // Sync Film Format gauge buttons
+    this._syncFilmFormatUI();
+
     // Update dependent slider enabled/disabled states
     this._updateDependentGroups();
     this._updateMetadataStatusUI();
+  }
+
+  _syncFilmFormatUI() {
+    const fmtKey = FILM_FORMATS[this.params.filmFormat] ? this.params.filmFormat : '35mm';
+    const spec = FILM_FORMATS[fmtKey];
+    document.querySelectorAll('.gauge-option[data-film-format]').forEach((btn) => {
+      const active = btn.dataset.filmFormat === fmtKey;
+      btn.classList.toggle('active', active);
+      btn.setAttribute('aria-checked', String(active));
+    });
+    const labelEl = document.getElementById('val-filmFormat');
+    if (labelEl && spec) {
+      labelEl.textContent = `${spec.label} · ${spec.gateMm.toFixed(1)} mm`;
+    }
   }
 
   _updateSliderVisual(slider, val, unit) {
@@ -284,7 +301,7 @@ export class HalationStudioApp {
       if (group) group.classList.toggle('disabled', !active);
     }
 
-    const primaryParams = ['strength', 'radius', 'threshold', 'softness', 'warmth', 'redSensitivity'];
+    const primaryParams = ['filmFormat', 'strength', 'radius', 'threshold', 'softness', 'warmth', 'redSensitivity'];
     for (const param of primaryParams) {
       const group = document.getElementById(`group-${param}`);
       if (group) group.classList.toggle('disabled', !masterOn);
@@ -374,6 +391,20 @@ export class HalationStudioApp {
         this.params[param] = defVal;
         slider.value = defVal;
         this._updateSliderVisual(slider, defVal, unit);
+        this.requestRender();
+        this._persistState();
+      });
+    });
+
+    // Film Format Gauge Selector
+    this._syncFilmFormatUI();
+    document.querySelectorAll('.gauge-option[data-film-format]').forEach((btn) => {
+      btn.addEventListener('click', () => {
+        const fmtKey = btn.dataset.filmFormat;
+        if (!FILM_FORMATS[fmtKey]) return;
+        this.params.filmFormat = fmtKey;
+        this._syncFilmFormatUI();
+        this._clearActivePresetHighlight();
         this.requestRender();
         this._persistState();
       });
@@ -735,7 +766,7 @@ export class HalationStudioApp {
         location.hostname === '127.0.0.1')
     ) {
       this.swRegistrationPromise = navigator.serviceWorker
-        .register('./sw.js?v=1.7.0', { scope: './' })
+        .register('./sw.js?v=2.0.0', { scope: './' })
         .then((reg) => {
           if (reg && typeof reg.update === 'function') {
             reg.update().catch(() => {});

@@ -1,4 +1,4 @@
-const CACHE_NAME = 'halation-studio-pwa-v1.7.0';
+const CACHE_NAME = 'halation-studio-pwa-v2.0.0';
 
 const PRECACHE_ASSETS = [
   './',

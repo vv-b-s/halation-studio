@@ -18,7 +18,7 @@
   <link rel="preconnect" href="https://fonts.googleapis.com" />
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
   <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&family=JetBrains+Mono:wght@400;500;600&display=swap" rel="stylesheet" />
-  <link rel="stylesheet" href="./styles.css?v=1.7.0" />
+  <link rel="stylesheet" href="./styles.css?v=2.0.0" />
 </head>
 <body>
   <!-- Studio Header Bar -->
@@ -27,7 +27,7 @@
       <div class="brand-aperture" aria-hidden="true"></div>
       <div class="brand-titles">
         <h1>Halation Optical Studio</h1>
-        <span class="brand-subtitle">35mm Remjet-Free Emulsion Scatter Engine</span>
+        <span class="brand-subtitle">Physical Multi-Layer Film Emulsion Engine</span>
       </div>
     </div>
 
@@ -173,77 +173,91 @@
       </nav>
 
       <div class="rack-scroll">
-        <!-- Section 1: Primary Halation Sliders -->
+        <!-- Section 1: Primary Physical Film Stack Sliders -->
         <section class="control-section mobile-active" data-mobile-tab="halation" aria-labelledby="heading-primary-sliders">
           <div class="section-header">
             <h2 id="heading-primary-sliders" class="section-title">
               <span class="section-dot"></span>
-              Emulsion Scatter &amp; Glow
+              Film Emulsion &amp; Transport
             </h2>
             <span style="font-family: var(--font-mono); font-size: 10.5px; color: var(--text-muted);">Double-click slider to reset</span>
           </div>
 
-          <!-- Strength -->
-          <div class="slider-group" id="group-strength">
+          <!-- Physical Film Gauge / Frame Width Selector -->
+          <div class="gauge-group" id="group-filmFormat">
             <div class="slider-header">
-              <label for="slider-strength" class="slider-label">Halation Intensity</label>
-              <span id="val-strength" class="slider-value">135%</span>
+              <span class="slider-label">Film Format (Gate Width)</span>
+              <span id="val-filmFormat" class="slider-value">35mm · 36.0 mm</span>
             </div>
-            <input type="range" id="slider-strength" class="range-slider" min="0" max="200" step="1" value="135" data-param="strength" data-unit="%" />
+            <div class="gauge-selector" role="radiogroup" aria-label="Film Format Gauge">
+              <button type="button" class="gauge-option" data-film-format="super8" title="Super 8 (5.79 mm gate — widest relative halation)">Super 8</button>
+              <button type="button" class="gauge-option" data-film-format="16mm" title="16mm cinema (10.26 mm gate)">16mm</button>
+              <button type="button" class="gauge-option active" data-film-format="35mm" title="35mm full-frame (36.0 mm gate)">35mm</button>
+              <button type="button" class="gauge-option" data-film-format="medium67" title="Medium Format 6x7 (69.5 mm gate — finest halation)">6×7</button>
+            </div>
           </div>
 
-          <!-- Spread / Radius -->
+          <!-- Strength (Base Return Reflectance) -->
+          <div class="slider-group" id="group-strength">
+            <div class="slider-header">
+              <label for="slider-strength" class="slider-label">Base Return Flux (Reflectance)</label>
+              <span id="val-strength" class="slider-value">120%</span>
+            </div>
+            <input type="range" id="slider-strength" class="range-slider" min="0" max="200" step="1" value="120" data-param="strength" data-unit="%" />
+          </div>
+
+          <!-- Spread / Base Thickness -->
           <div class="slider-group" id="group-radius">
             <div class="slider-header">
-              <label for="slider-radius" class="slider-label">Scatter Radius (Spread)</label>
+              <label for="slider-radius" class="slider-label">Base Thickness &amp; Scatter</label>
               <span id="val-radius" class="slider-value">18 px</span>
             </div>
             <input type="range" id="slider-radius" class="range-slider" min="2" max="60" step="1" value="18" data-param="radius" data-unit=" px" />
           </div>
 
-          <!-- Highlight Threshold -->
+          <!-- Highlight Headroom Knee -->
           <div class="slider-group" id="group-threshold">
             <div class="slider-header">
-              <label for="slider-threshold" class="slider-label">Highlight Threshold</label>
-              <span id="val-threshold" class="slider-value">80%</span>
+              <label for="slider-threshold" class="slider-label">Exposure Headroom Knee</label>
+              <span id="val-threshold" class="slider-value">78%</span>
             </div>
-            <input type="range" id="slider-threshold" class="range-slider" min="20" max="98" step="1" value="80" data-param="threshold" data-unit="%" />
+            <input type="range" id="slider-threshold" class="range-slider" min="20" max="98" step="1" value="78" data-param="threshold" data-unit="%" />
           </div>
 
-          <!-- Threshold Softness / Knee -->
+          <!-- Sensitometric H&D Shoulder Latitude -->
           <div class="slider-group" id="group-softness">
             <div class="slider-header">
-              <label for="slider-softness" class="slider-label">Highlight Knee (Rolloff)</label>
-              <span id="val-softness" class="slider-value">32%</span>
+              <label for="slider-softness" class="slider-label">H&amp;D Shoulder Latitude</label>
+              <span id="val-softness" class="slider-value">34%</span>
             </div>
-            <input type="range" id="slider-softness" class="range-slider" min="5" max="100" step="1" value="32" data-param="softness" data-unit="%" />
+            <input type="range" id="slider-softness" class="range-slider" min="5" max="100" step="1" value="34" data-param="softness" data-unit="%" />
           </div>
 
-          <!-- Spectral Color Warmth -->
+          <!-- Green Layer Re-Exposure Sensitivity -->
           <div class="slider-group" id="group-warmth">
             <div class="slider-header">
-              <label for="slider-warmth" class="slider-label">Spectral Tint (Crimson ↔ Amber)</label>
-              <span id="val-warmth" class="slider-value">40%</span>
+              <label for="slider-warmth" class="slider-label">Green Layer Sensitivity (Red ↔ Amber)</label>
+              <span id="val-warmth" class="slider-value">44%</span>
             </div>
-            <input type="range" id="slider-warmth" class="range-slider spectral-track" min="0" max="100" step="1" value="40" data-param="warmth" data-unit="%" />
+            <input type="range" id="slider-warmth" class="range-slider spectral-track" min="0" max="100" step="1" value="44" data-param="warmth" data-unit="%" />
           </div>
 
-          <!-- Red Emulsion Sensitivity -->
+          <!-- Red Stack Transmittance -->
           <div class="slider-group" id="group-redSensitivity">
             <div class="slider-header">
-              <label for="slider-redSensitivity" class="slider-label">Red Layer Sensitivity</label>
-              <span id="val-redSensitivity" class="slider-value">55%</span>
+              <label for="slider-redSensitivity" class="slider-label">Red Stack Transmittance</label>
+              <span id="val-redSensitivity" class="slider-value">60%</span>
             </div>
-            <input type="range" id="slider-redSensitivity" class="range-slider" min="0" max="100" step="1" value="55" data-param="redSensitivity" data-unit="%" />
+            <input type="range" id="slider-redSensitivity" class="range-slider" min="0" max="100" step="1" value="60" data-param="redSensitivity" data-unit="%" />
           </div>
         </section>
 
-        <!-- Section 2: Slide Toggles & Secondary Optical Controls -->
+        <!-- Section 2: Physical Film Stack Slide Toggles -->
         <section class="control-section" data-mobile-tab="toggles" aria-labelledby="heading-slide-toggles">
           <div class="section-header">
             <h2 id="heading-slide-toggles" class="section-title">
               <span class="section-dot"></span>
-              Optical Slide Toggles
+              Physical Film Stack
             </h2>
           </div>
 
@@ -251,18 +265,28 @@
             <!-- Master Enable Toggle -->
             <label class="slide-toggle-row" for="toggle-enabled">
               <div class="toggle-info">
-                <span class="toggle-title">Enable Halation Pipeline</span>
-                <span class="toggle-desc">Master optical bypass switch</span>
+                <span class="toggle-title">Enable Film Simulation</span>
+                <span class="toggle-desc">Master optical transport bypass switch</span>
               </div>
               <input type="checkbox" id="toggle-enabled" class="switch-input" data-toggle="enabled" checked />
               <span class="switch-track"><span class="switch-thumb"></span></span>
             </label>
 
-            <!-- Point-Source Boost Toggle -->
+            <!-- Fresnel TIR Critical-Angle Ring Toggle -->
+            <label class="slide-toggle-row" for="toggle-tirEnabled">
+              <div class="toggle-info">
+                <span class="toggle-title">Fresnel TIR Base Ring</span>
+                <span class="toggle-desc">Total internal reflection at 41.8° critical angle (n=1.50)</span>
+              </div>
+              <input type="checkbox" id="toggle-tirEnabled" class="switch-input" data-toggle="tirEnabled" checked />
+              <span class="switch-track"><span class="switch-thumb"></span></span>
+            </label>
+
+            <!-- Point-Source Specular Recovery Toggle -->
             <label class="slide-toggle-row" for="toggle-pointBoostEnabled">
               <div class="toggle-info">
-                <span class="toggle-title">Point-Light Micro Boost</span>
-                <span class="toggle-desc">Amplifies small beacons, LEDs &amp; distant lamps</span>
+                <span class="toggle-title">Sub-Pixel Specular Recovery</span>
+                <span class="toggle-desc">Restores true linear radiance of clipped beacons &amp; LEDs</span>
               </div>
               <input type="checkbox" id="toggle-pointBoostEnabled" class="switch-input" data-toggle="pointBoostEnabled" checked />
               <span class="switch-track"><span class="switch-thumb"></span></span>
@@ -271,27 +295,37 @@
             <!-- Point-Source Boost Slider -->
             <div class="slider-group" id="group-pointBoost" style="padding: 2px 4px 6px;">
               <div class="slider-header">
-                <label for="slider-pointBoost" class="slider-label">Point-Source Gain</label>
+                <label for="slider-pointBoost" class="slider-label">Specular Recovery Gain</label>
                 <span id="val-pointBoost" class="slider-value">115%</span>
               </div>
               <input type="range" id="slider-pointBoost" class="range-slider" min="0" max="200" step="1" value="115" data-param="pointBoost" data-unit="%" />
             </div>
 
-            <!-- Dual-Layer Emulsion Toggle -->
+            <!-- 3-Layer Stack & Yellow Filter Toggle -->
             <label class="slide-toggle-row" for="toggle-dualLayerEnabled">
               <div class="toggle-info">
-                <span class="toggle-title">Dual-Layer Film Emulsion</span>
-                <span class="toggle-desc">Amber inner core + deep crimson outer scatter</span>
+                <span class="toggle-title">3-Layer Stack &amp; Yellow Filter</span>
+                <span class="toggle-desc">Oblique Beer-Lambert attenuation (amber core → crimson skirt)</span>
               </div>
               <input type="checkbox" id="toggle-dualLayerEnabled" class="switch-input" data-toggle="dualLayerEnabled" checked />
               <span class="switch-track"><span class="switch-thumb"></span></span>
             </label>
 
-            <!-- Shadow / Edge Gating Toggle -->
+            <!-- Panchromatic B&W Emulsion Toggle -->
+            <label class="slide-toggle-row" for="toggle-monochrome">
+              <div class="toggle-info">
+                <span class="toggle-title">Panchromatic B&amp;W Emulsion</span>
+                <span class="toggle-desc">Single silver-halide layer without Carey Lea yellow filter</span>
+              </div>
+              <input type="checkbox" id="toggle-monochrome" class="switch-input" data-toggle="monochrome" />
+              <span class="switch-track"><span class="switch-thumb"></span></span>
+            </label>
+
+            <!-- Emulsion Self-Absorption & DIR Contrast Toggle -->
             <label class="slide-toggle-row" for="toggle-edgeGateEnabled">
               <div class="toggle-info">
-                <span class="toggle-title">Shadow &amp; Edge Gating</span>
-                <span class="toggle-desc">Confines halation to dark contrast boundaries</span>
+                <span class="toggle-title">Emulsion Self-Absorption (DIR)</span>
+                <span class="toggle-desc">White-balanced DC cancellation &amp; dark-boundary contrast</span>
               </div>
               <input type="checkbox" id="toggle-edgeGateEnabled" class="switch-input" data-toggle="edgeGateEnabled" checked />
               <span class="switch-track"><span class="switch-thumb"></span></span>
@@ -300,17 +334,17 @@
             <!-- Shadow / Edge Gating Slider -->
             <div class="slider-group" id="group-edgeGate" style="padding: 2px 4px 6px;">
               <div class="slider-header">
-                <label for="slider-edgeGate" class="slider-label">Shadow Contrast Gate</label>
+                <label for="slider-edgeGate" class="slider-label">DIR Contrast Gating</label>
                 <span id="val-edgeGate" class="slider-value">72%</span>
               </div>
               <input type="range" id="slider-edgeGate" class="range-slider" min="0" max="100" step="1" value="72" data-param="edgeGate" data-unit="%" />
             </div>
 
-            <!-- Highlight Core Bloom Toggle -->
+            <!-- Pre-Emulsion Lens Veiling Glare Toggle -->
             <label class="slide-toggle-row" for="toggle-bloomEnabled">
               <div class="toggle-info">
-                <span class="toggle-title">Highlight Core Pro-Mist</span>
-                <span class="toggle-desc">Soft atmospheric diffusion on bright cores</span>
+                <span class="toggle-title">Lens Veiling Glare (Pro-Mist)</span>
+                <span class="toggle-desc">Pre-emulsion achromatic optical diffusion on bright cores</span>
               </div>
               <input type="checkbox" id="toggle-bloomEnabled" class="switch-input" data-toggle="bloomEnabled" checked />
               <span class="switch-track"><span class="switch-thumb"></span></span>
@@ -319,17 +353,17 @@
             <!-- Bloom Slider -->
             <div class="slider-group" id="group-bloom" style="padding: 2px 4px 6px;">
               <div class="slider-header">
-                <label for="slider-bloom" class="slider-label">Core Mist Diffusion</label>
-                <span id="val-bloom" class="slider-value">18%</span>
+                <label for="slider-bloom" class="slider-label">Optical Glare Diffusion</label>
+                <span id="val-bloom" class="slider-value">16%</span>
               </div>
-              <input type="range" id="slider-bloom" class="range-slider" min="0" max="100" step="1" value="18" data-param="bloom" data-unit="%" />
+              <input type="range" id="slider-bloom" class="range-slider" min="0" max="100" step="1" value="16" data-param="bloom" data-unit="%" />
             </div>
 
-            <!-- 35mm Film Grain Toggle -->
+            <!-- Silver Halide Film Grain Toggle -->
             <label class="slide-toggle-row" for="toggle-grainEnabled">
               <div class="toggle-info">
-                <span class="toggle-title">35mm Analog Film Grain</span>
-                <span class="toggle-desc">Midtone-weighted organic silver halide grain</span>
+                <span class="toggle-title">Silver Halide Dye-Cloud Grain</span>
+                <span class="toggle-desc">Exposure-dependent 3-layer RMS granularity scaled by gauge</span>
               </div>
               <input type="checkbox" id="toggle-grainEnabled" class="switch-input" data-toggle="grainEnabled" />
               <span class="switch-track"><span class="switch-thumb"></span></span>
@@ -338,7 +372,7 @@
             <!-- Grain Slider -->
             <div class="slider-group disabled" id="group-grain" style="padding: 2px 4px 6px;">
               <div class="slider-header">
-                <label for="slider-grain" class="slider-label">Film Grain Amount</label>
+                <label for="slider-grain" class="slider-label">Granularity Amount</label>
                 <span id="val-grain" class="slider-value">0%</span>
               </div>
               <input type="range" id="slider-grain" class="range-slider" min="0" max="100" step="1" value="0" data-param="grain" data-unit="%" />
@@ -348,7 +382,7 @@
             <label class="slide-toggle-row" for="toggle-soloHalation">
               <div class="toggle-info">
                 <span class="toggle-title">Solo Halation Map View</span>
-                <span class="toggle-desc">Preview isolated emulsion scatter on black</span>
+                <span class="toggle-desc">Preview isolated returned base flux on black</span>
               </div>
               <input type="checkbox" id="toggle-soloHalation" class="switch-input" data-toggle="soloHalation" />
               <span class="switch-track"><span class="switch-thumb"></span></span>
@@ -411,6 +445,6 @@
 
   <div id="toast-banner" class="toast-banner" role="status" aria-live="polite"></div>
 
-  <script type="module" src="./app.js?v=1.7.0"></script>
+  <script type="module" src="./app.js?v=2.0.0"></script>
 </body>
 </html>

@@ -836,8 +836,55 @@ body {
 }
 
 /* ==========================================================================
-   Precision Analog Sliders
+   Physical Film Format Gauge Selector & Precision Analog Sliders
    ========================================================================== */
+
+.gauge-group {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  transition: opacity 0.2s ease;
+}
+
+.gauge-group.disabled {
+  opacity: 0.38;
+  pointer-events: none;
+}
+
+.gauge-selector {
+  display: grid;
+  grid-template-columns: repeat(4, 1fr);
+  gap: 4px;
+  background-color: var(--bg-panel);
+  border: 1px solid var(--border-subtle);
+  border-radius: var(--radius-sm);
+  padding: 3px;
+}
+
+.gauge-option {
+  height: 28px;
+  border: 1px solid transparent;
+  border-radius: 4px;
+  background: transparent;
+  color: var(--text-secondary);
+  font-family: var(--font-mono);
+  font-size: 11px;
+  font-weight: 500;
+  cursor: pointer;
+  transition: all 0.15s ease;
+}
+
+.gauge-option:hover {
+  color: var(--text-primary);
+  background-color: var(--bg-surface-hover);
+}
+
+.gauge-option.active {
+  background-color: var(--accent-halation-soft);
+  border-color: hsla(11, 92%, 56%, 0.55);
+  color: hsl(18, 100%, 84%);
+  font-weight: 600;
+}
 
 .slider-group {
   display: flex;
